@@ -81,10 +81,24 @@ func (p *Provider) Provide(configurationChan chan<- dynamic.Message, pool *safe.
 
 			logger.Debug().Msgf("Provider connection established with docker %s (API %s)", serverVersion.Version, serverVersion.APIVersion)
 
+			var selfContainerID string
+			if p.AutoJoinNetworks {
+				id, err := detectSelfContainerID()
+				if err != nil {
+					logger.Warn().Err(err).Msg("AutoJoinNetworks: unable to detect own container ID, auto-join disabled")
+				} else {
+					selfContainerID = id
+				}
+			}
+
 			dockerDataList, err := p.listContainers(ctx, dockerClient)
 			if err != nil {
 				logger.Error().Err(err).Msg("Failed to list containers for docker")
 				return err
+			}
+
+			if selfContainerID != "" {
+				joinContainerNetworks(ctxLog, dockerClient, selfContainerID, dockerDataList)
 			}
 
 			configuration := builder.build(ctxLog, dockerDataList)
@@ -107,6 +121,10 @@ func (p *Provider) Provide(configurationChan chan<- dynamic.Message, pool *safe.
 						logger.Error().Err(err).Msg("Failed to list containers for docker")
 						// Call cancel to get out of the monitor
 						return
+					}
+
+					if selfContainerID != "" && m.Action == "start" {
+						joinContainerNetworks(ctx, dockerClient, selfContainerID, containers)
 					}
 
 					configuration := builder.build(ctx, containers)
